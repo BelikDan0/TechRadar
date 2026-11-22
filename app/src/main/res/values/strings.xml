@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">TechRadar AI</string>
+    <string name="nav_feed">Лента</string>
+    <string name="nav_search">Поиск</string>
+    <string name="nav_favorites">Избранное</string>
+    <string name="nav_storage">Хранилище</string>
+    <string name="nav_settings">Настройки</string>
+    <string name="action_sync">Обновить</string>
+    <string name="action_back">Назад</string>
+    <string name="action_bookmark">В избранное</string>
+    <string name="action_remove_bookmark">Убрать из избранного</string>
+    <string name="action_mark_read">Отметить прочитанным</string>
+    <string name="action_mark_unread">Отметить непрочитанным</string>
+    <string name="filter_all">Все</string>
+    <string name="filter_unread">Непрочитанные</string>
+    <string name="filter_bookmarked">Избранное</string>
+    <string name="search_placeholder">Поиск по заголовкам, тексту и тегам…</string>
+    <string name="search_empty_title">Локальный поиск FTS4</string>
+    <string name="search_empty_hint">Введите ключевое слово — например, Kotlin, Room, LLM или Архитектура</string>
+    <string name="search_no_results">Ничего не найдено по вашему запросу</string>
+    <string name="key_takeaways_title">Главное за 30 секунд</string>
+    <string name="storage_title">Хранилище и загрузки</string>
+    <string name="settings_title">Настройки и источники</string>
+    <string name="sync_stage1_notice">Движок ИИ-синхронизации подключим на следующем этапе. Сейчас загружены демо-данные Room.</string>
+</resources>
