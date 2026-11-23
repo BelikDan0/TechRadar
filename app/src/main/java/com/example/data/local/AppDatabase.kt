@@ -10,12 +10,14 @@ import com.example.data.local.dao.ArticleDao
 import com.example.data.local.dao.CategoryDao
 import com.example.data.local.dao.SourceFeedDao
 import com.example.data.local.dao.SyncBatchDao
+import com.example.data.local.dao.TopicDomainDao
 import com.example.data.local.dao.TrackedTopicDao
 import com.example.data.local.entity.ArticleEntity
 import com.example.data.local.entity.ArticleFtsEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.SourceFeedEntity
 import com.example.data.local.entity.SyncBatchEntity
+import com.example.data.local.entity.TopicDomainEntity
 import com.example.data.local.entity.TrackedTopicEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,17 +29,19 @@ import kotlinx.coroutines.sync.withLock
 @Database(
     entities = [
         SyncBatchEntity::class,
+        TopicDomainEntity::class,
         CategoryEntity::class,
         ArticleEntity::class,
         ArticleFtsEntity::class,
         SourceFeedEntity::class,
         TrackedTopicEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun syncBatchDao(): SyncBatchDao
+    abstract fun topicDomainDao(): TopicDomainDao
     abstract fun categoryDao(): CategoryDao
     abstract fun articleDao(): ArticleDao
     abstract fun sourceFeedDao(): SourceFeedDao
@@ -80,6 +84,41 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `topic_domains` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `iconName` TEXT NOT NULL,
+                        `accentColorHex` TEXT NOT NULL,
+                        `aiSystemPromptAddon` TEXT NOT NULL,
+                        `isSelected` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_topic_domains_sortOrder` ON `topic_domains` (`sortOrder`)"
+                )
+                db.execSQL("ALTER TABLE categories ADD COLUMN domainId TEXT NOT NULL DEFAULT 'it'")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_categories_domainId` ON `categories` (`domainId`)"
+                )
+                db.execSQL("ALTER TABLE articles ADD COLUMN domainId TEXT NOT NULL DEFAULT 'it'")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_articles_domainId` ON `articles` (`domainId`)"
+                )
+                db.execSQL("ALTER TABLE source_feeds ADD COLUMN domainId TEXT NOT NULL DEFAULT 'it'")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_source_feeds_domainId` ON `source_feeds` (`domainId`)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -100,7 +139,7 @@ abstract class AppDatabase : RoomDatabase() {
                 AppDatabase::class.java,
                 DATABASE_NAME
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)
@@ -116,9 +155,9 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         private suspend fun populateIfEmpty(db: AppDatabase) = seedMutex.withLock {
-            if (db.categoryDao().countSync() == 0) {
-                db.categoryDao().insertAll(DatabaseSeedData.defaultCategories)
-            }
+            // Idempotently insert all global topic domains and categories (OnConflictStrategy.IGNORE)
+            db.topicDomainDao().insertAllIgnore(DatabaseSeedData.defaultDomains)
+            db.categoryDao().insertAll(DatabaseSeedData.defaultCategories)
             // Insert any newly added starter RSS sources idempotently (unique URL + IGNORE)
             db.sourceFeedDao().insertAll(DatabaseSeedData.defaultSourceFeeds)
 

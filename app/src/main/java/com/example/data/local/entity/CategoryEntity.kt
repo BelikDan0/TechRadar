@@ -8,7 +8,8 @@ import androidx.room.PrimaryKey
     tableName = "categories",
     indices = [
         Index(value = ["parentId"]),
-        Index(value = ["sortOrder"])
+        Index(value = ["sortOrder"]),
+        Index(value = ["domainId"])
     ]
 )
 data class CategoryEntity(
@@ -19,5 +20,6 @@ data class CategoryEntity(
     val iconName: String,
     val searchPromptHint: String,
     val isEnabled: Boolean = true,
-    val sortOrder: Int = 0
+    val sortOrder: Int = 0,
+    val domainId: String = "it"
 )

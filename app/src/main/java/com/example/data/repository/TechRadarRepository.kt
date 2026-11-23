@@ -6,11 +6,13 @@ import com.example.data.local.dao.ArticleDao
 import com.example.data.local.dao.CategoryDao
 import com.example.data.local.dao.SourceFeedDao
 import com.example.data.local.dao.SyncBatchDao
+import com.example.data.local.dao.TopicDomainDao
 import com.example.data.local.dao.TrackedTopicDao
 import com.example.data.local.entity.ArticleEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.SourceFeedEntity
 import com.example.data.local.entity.SyncBatchEntity
+import com.example.data.local.entity.TopicDomainEntity
 import com.example.data.local.entity.TrackedTopicEntity
 import com.example.data.media.MediaStorageManager
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +37,7 @@ data class CleanupResult(
 class TechRadarRepository(
     private val database: AppDatabase,
     private val articleDao: ArticleDao,
+    private val topicDomainDao: TopicDomainDao,
     private val categoryDao: CategoryDao,
     private val syncBatchDao: SyncBatchDao,
     private val sourceFeedDao: SourceFeedDao,
@@ -42,11 +45,22 @@ class TechRadarRepository(
     private val mediaStorageManager: MediaStorageManager
 ) {
     val allArticles: Flow<List<ArticleEntity>> = articleDao.getAllArticles()
+    val allDomains: Flow<List<TopicDomainEntity>> = topicDomainDao.getAllDomains()
+    val selectedDomains: Flow<List<TopicDomainEntity>> = topicDomainDao.getSelectedDomains()
     val allCategories: Flow<List<CategoryEntity>> = categoryDao.getAllCategories()
     val allBatches: Flow<List<SyncBatchEntity>> = syncBatchDao.getAllBatches()
     val allSourceFeeds: Flow<List<SourceFeedEntity>> = sourceFeedDao.getAllFeeds()
     val allTrackedTopics: Flow<List<TrackedTopicEntity>> = trackedTopicDao.getAllTopics()
     val articlesCount: Flow<Int> = articleDao.observeArticlesCount()
+
+    /**
+     * Updates the active global topic domains. Disabling a domain NEVER deletes its
+     * stored articles or favorites from Room.
+     */
+    suspend fun saveSelectedDomains(selectedIds: Set<String>) = withContext(Dispatchers.IO) {
+        if (selectedIds.isEmpty()) return@withContext
+        topicDomainDao.updateSelectedDomains(selectedIds)
+    }
 
     fun observeArticle(articleId: Long): Flow<ArticleEntity?> =
         articleDao.observeArticleById(articleId)

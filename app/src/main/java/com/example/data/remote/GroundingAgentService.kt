@@ -14,15 +14,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import java.util.concurrent.TimeUnit
 
 class GroundingUnavailableException(
     val httpCode: Int,
@@ -32,28 +27,17 @@ class GroundingUnavailableException(
 class InvalidApiKeyException(message: String) : IOException(message)
 
 class GroundingAgentService(
-    private val httpClient: OkHttpClient = defaultSyncOkHttpClient(),
+    private val geminiApiClient: GeminiApiClient = GeminiApiClient(),
     private val json: Json = Json {
         ignoreUnknownKeys = true
         isLenient = true
     }
 ) {
-    companion object {
-        private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
-        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-
-        fun defaultSyncOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(120, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build()
-    }
-
     /**
      * Mode A: GROUNDING_SEARCH using google_search + url_context + strict responseJsonSchema.
      */
     suspend fun fetchViaGrounding(
-        apiKey: String,
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         activeCategories: List<CategoryEntity>,
         recentUrls: List<String>,
@@ -62,8 +46,7 @@ class GroundingAgentService(
         maxArticlesCount: Int = 5,
         trackedTopics: List<TrackedTopicEntity> = emptyList()
     ): Result<List<AgentActionDto>> = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
+        if (!connectionConfig.useGasProxy && connectionConfig.normalizedApiKey.isEmpty()) {
             return@withContext Result.failure(InvalidApiKeyException("Gemini API Key не задан"))
         }
 
@@ -85,7 +68,7 @@ class GroundingAgentService(
         }
 
         executeActionsGenerateContent(
-            apiKey = cleanKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             userPrompt = userPrompt,
             tools = tools,
@@ -98,7 +81,7 @@ class GroundingAgentService(
      * Mode B: RSS_HYBRID — curates, translates to Russian, summarizes, and categorizes scraped RSS items.
      */
     suspend fun curateRssCandidates(
-        apiKey: String,
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         candidates: List<RawRssItem>,
         activeCategories: List<CategoryEntity>,
@@ -108,8 +91,7 @@ class GroundingAgentService(
         maxArticlesCount: Int = 5,
         trackedTopics: List<TrackedTopicEntity> = emptyList()
     ): Result<List<AgentActionDto>> = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
+        if (!connectionConfig.useGasProxy && connectionConfig.normalizedApiKey.isEmpty()) {
             return@withContext Result.failure(InvalidApiKeyException("Gemini API Key не задан"))
         }
         if (candidates.isEmpty()) {
@@ -130,7 +112,7 @@ class GroundingAgentService(
         )
 
         val primaryResult = executeActionsGenerateContent(
-            apiKey = cleanKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             userPrompt = userPrompt,
             tools = null,
@@ -140,7 +122,7 @@ class GroundingAgentService(
 
         val resolved = if (primaryResult.isFailure && primaryResult.exceptionOrNull()?.message?.contains("400") == true) {
             executeActionsGenerateContent(
-                apiKey = cleanKey,
+                connectionConfig = connectionConfig,
                 modelId = modelId,
                 userPrompt = userPrompt + "\n\nВерни JSON-объект вида {\"actions\": [...]} со всеми обязательными полями.",
                 tools = null,
@@ -159,13 +141,12 @@ class GroundingAgentService(
      * in one lightweight Gemini call. Falls back safely to rawQuery on any error.
      */
     suspend fun expandBilingualQuery(
-        apiKey: String,
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         rawQuery: String
     ): BilingualQueryPair = withContext(Dispatchers.IO) {
         val clean = rawQuery.trim()
-        val cleanKey = apiKey.trim()
-        if (clean.isEmpty() || cleanKey.isEmpty()) {
+        if (clean.isEmpty() || (!connectionConfig.useGasProxy && connectionConfig.normalizedApiKey.isEmpty())) {
             return@withContext BilingualQueryPair(queryRu = clean, queryEn = clean)
         }
 
@@ -194,7 +175,7 @@ class GroundingAgentService(
         }
 
         val parsed = executeRawJsonCall(
-            apiKey = cleanKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             payloadJson = payloadObj.toString(),
             isGroundingCall = false
@@ -213,7 +194,7 @@ class GroundingAgentService(
      * returns empty list `actions: []` if candidates don't genuinely answer the user's query.
      */
     suspend fun curateWebSearchCandidates(
-        apiKey: String,
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         query: String,
         candidates: List<RawRssItem>,
@@ -221,8 +202,7 @@ class GroundingAgentService(
         filters: WebSearchFilters = WebSearchFilters(),
         bilingualQueries: BilingualQueryPair? = null
     ): Result<List<AgentActionDto>> = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
+        if (!connectionConfig.useGasProxy && connectionConfig.normalizedApiKey.isEmpty()) {
             return@withContext Result.failure(InvalidApiKeyException("Gemini API Key не задан"))
         }
         if (candidates.isEmpty()) {
@@ -285,7 +265,7 @@ $itemsBlock
         """.trimIndent()
 
         val primary = executeActionsGenerateContent(
-            apiKey = cleanKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             userPrompt = userPrompt,
             tools = null,
@@ -294,7 +274,7 @@ $itemsBlock
         )
         val resolved = if (primary.isFailure && primary.exceptionOrNull()?.message?.contains("400") == true) {
             executeActionsGenerateContent(
-                apiKey = cleanKey,
+                connectionConfig = connectionConfig,
                 modelId = modelId,
                 userPrompt = userPrompt + "\n\nВерни строго JSON {\"actions\": [...]}.",
                 tools = null,
@@ -312,12 +292,11 @@ $itemsBlock
      * Summarizes a YouTube video using extracted description & captions/subtitles.
      */
     suspend fun summarizeYouTubeVideo(
-        apiKey: String,
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         videoContent: YouTubeVideoContent
     ): Result<FullArticleAiResponse> = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
+        if (!connectionConfig.useGasProxy && connectionConfig.normalizedApiKey.isEmpty()) {
             return@withContext Result.failure(InvalidApiKeyException("Gemini API Key не задан"))
         }
 
@@ -341,7 +320,7 @@ $transcriptBlock
         """.trimIndent()
 
         val primary = executeFullArticleGenerateContent(
-            apiKey = cleanKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             systemPrompt = AgentProtocolSchema.VIDEO_SUMMARY_SYSTEM_PROMPT,
             userPrompt = userPrompt,
@@ -349,7 +328,7 @@ $transcriptBlock
         )
         if (primary.isFailure && primary.exceptionOrNull()?.message?.contains("400") == true) {
             executeFullArticleGenerateContent(
-                apiKey = cleanKey,
+                connectionConfig = connectionConfig,
                 modelId = modelId,
                 systemPrompt = AgentProtocolSchema.VIDEO_SUMMARY_SYSTEM_PROMPT,
                 userPrompt = userPrompt + "\n\nВерни строго JSON {\"keyTakeaways\": [...], \"fullContentMarkdown\": \"...\"}.",
@@ -365,13 +344,12 @@ $transcriptBlock
      * directly from Gemini in 1 request.
      */
     suspend fun generateAiStudyGuide(
-        apiKey: String,
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         topicQuery: String,
         activeCategories: List<CategoryEntity>
     ): Result<AiStudyGuideResponse> = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
+        if (!connectionConfig.useGasProxy && connectionConfig.normalizedApiKey.isEmpty()) {
             return@withContext Result.failure(InvalidApiKeyException("Gemini API Key не задан"))
         }
         val categoriesBlock = activeCategories.joinToString("\n") { cat ->
@@ -388,14 +366,14 @@ $categoriesBlock
         """.trimIndent()
 
         val primary = executeAiStudyGuideGenerateContent(
-            apiKey = cleanKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             userPrompt = userPrompt,
             useResponseJsonSchema = true
         )
         if (primary.isFailure && primary.exceptionOrNull()?.message?.contains("400") == true) {
             executeAiStudyGuideGenerateContent(
-                apiKey = cleanKey,
+                connectionConfig = connectionConfig,
                 modelId = modelId,
                 userPrompt = userPrompt + "\n\nВерни строго JSON по схеме с полями categoryId, title, summaryShort, keyTakeaways, fullContentMarkdown, tags, difficulty.",
                 useResponseJsonSchema = false
@@ -409,15 +387,14 @@ $categoriesBlock
      * Full article deep translation & educational structuring preserving `[local://...]` image tokens.
      */
     suspend fun translateAndStructureFullArticle(
-        apiKey: String,
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         articleTitle: String,
         sourceUrl: String,
         extractedBodyWithImageTokens: String,
         localImageTokens: List<String>
     ): Result<FullArticleAiResponse> = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) {
+        if (!connectionConfig.useGasProxy && connectionConfig.normalizedApiKey.isEmpty()) {
             return@withContext Result.failure(InvalidApiKeyException("Gemini API Key не задан"))
         }
 
@@ -441,7 +418,7 @@ $extractedBodyWithImageTokens
         """.trimIndent()
 
         val primary = executeFullArticleGenerateContent(
-            apiKey = cleanKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             systemPrompt = AgentProtocolSchema.FULL_ARTICLE_TRANSLATOR_SYSTEM_PROMPT,
             userPrompt = userPrompt,
@@ -449,7 +426,7 @@ $extractedBodyWithImageTokens
         )
         if (primary.isFailure && primary.exceptionOrNull()?.message?.contains("400") == true) {
             executeFullArticleGenerateContent(
-                apiKey = cleanKey,
+                connectionConfig = connectionConfig,
                 modelId = modelId,
                 systemPrompt = AgentProtocolSchema.FULL_ARTICLE_TRANSLATOR_SYSTEM_PROMPT,
                 userPrompt = userPrompt + "\n\nВерни строго JSON {\"keyTakeaways\": [...], \"fullContentMarkdown\": \"...\"}.",
@@ -460,8 +437,8 @@ $extractedBodyWithImageTokens
         }
     }
 
-    private fun executeActionsGenerateContent(
-        apiKey: String,
+    private suspend fun executeActionsGenerateContent(
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         userPrompt: String,
         tools: JsonArray?,
@@ -498,7 +475,7 @@ $extractedBodyWithImageTokens
         }
 
         return executeRawJsonCall(
-            apiKey = apiKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             payloadJson = payloadObj.toString(),
             isGroundingCall = isGroundingCall
@@ -508,8 +485,8 @@ $extractedBodyWithImageTokens
         }
     }
 
-    private fun executeFullArticleGenerateContent(
-        apiKey: String,
+    private suspend fun executeFullArticleGenerateContent(
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         systemPrompt: String,
         userPrompt: String,
@@ -542,7 +519,7 @@ $extractedBodyWithImageTokens
         }
 
         return executeRawJsonCall(
-            apiKey = apiKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             payloadJson = payloadObj.toString(),
             isGroundingCall = false
@@ -552,8 +529,8 @@ $extractedBodyWithImageTokens
         }
     }
 
-    private fun executeAiStudyGuideGenerateContent(
-        apiKey: String,
+    private suspend fun executeAiStudyGuideGenerateContent(
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         userPrompt: String,
         useResponseJsonSchema: Boolean
@@ -585,7 +562,7 @@ $extractedBodyWithImageTokens
         }
 
         return executeRawJsonCall(
-            apiKey = apiKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             payloadJson = payloadObj.toString(),
             isGroundingCall = false
@@ -623,58 +600,58 @@ $extractedBodyWithImageTokens
         }
     }
 
-    private fun executeRawJsonCall(
-        apiKey: String,
+    private suspend fun executeRawJsonCall(
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         payloadJson: String,
         isGroundingCall: Boolean
     ): Result<String> {
-        val cleanModel = modelId.trim().removePrefix("models/")
-        val url = "$BASE_URL/models/$cleanModel:generateContent".toHttpUrl().newBuilder()
-            .addQueryParameter("key", apiKey)
-            .build()
-
-        val request = Request.Builder()
-            .url(url)
-            .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
-            .build()
-
         return try {
-            httpClient.newCall(request).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val apiError = extractApiError(rawBody)
-                    val code = response.code
+            val transport = geminiApiClient.generateContentRaw(
+                config = connectionConfig,
+                modelId = modelId,
+                payloadJson = payloadJson
+            )
 
-                    if (isGroundingCall && code in setOf(400, 403, 429)) {
-                        val lowerErr = apiError.lowercase()
-                        if (code == 400 && ("api key not valid" in lowerErr || "api_key_invalid" in lowerErr)) {
-                            return Result.failure(InvalidApiKeyException("Некорректный Gemini API Key: $apiError"))
-                        }
-                        return Result.failure(
-                            GroundingUnavailableException(
-                                httpCode = code,
-                                message = "Google Search Grounding недоступен (HTTP $code): ${apiError.ifBlank { "ограничение тарифа" }}"
-                            )
-                        )
+            if (!transport.isSuccessful) {
+                val apiError = transport.errorMessage.ifBlank { extractApiError(transport.rawBody) }
+                val code = transport.httpStatus
+
+                if (isGroundingCall && code in setOf(400, 403, 429)) {
+                    val lowerErr = apiError.lowercase()
+                    if (code == 400 && ("api key not valid" in lowerErr || "api_key_invalid" in lowerErr)) {
+                        return Result.failure(InvalidApiKeyException("Некорректный Gemini API Key: $apiError"))
                     }
-
-                    if (code == 401 || (code == 400 && apiError.lowercase().contains("api key"))) {
-                        return Result.failure(
-                            InvalidApiKeyException("Ключ API недействителен: ${apiError.ifBlank { "HTTP $code" }}")
-                        )
-                    }
-
                     return Result.failure(
-                        IOException("Ошибка Gemini API (HTTP $code): ${apiError.ifBlank { "повторите попытку позже" }}")
+                        GroundingUnavailableException(
+                            httpCode = code,
+                            message = "Google Search Grounding недоступен (HTTP $code): ${apiError.ifBlank { "ограничение тарифа" }}"
+                        )
                     )
                 }
 
-                val textPayload = extractCandidateText(rawBody)
-                    ?: return Result.failure(IOException("Модель вернула пустой ответ без контента"))
+                if (code == 401 || (code == 400 && apiError.lowercase().contains("api key"))) {
+                    return Result.failure(
+                        InvalidApiKeyException("Ключ API или App Secret недействителен: ${apiError.ifBlank { "HTTP $code" }}")
+                    )
+                }
 
-                Result.success(textPayload)
+                if (code == 503) {
+                    return Result.failure(
+                        IOException(apiError.ifBlank { "Сервер Gemini / GAS временно перегружен (HTTP 503). Попробуйте позже." })
+                    )
+                }
+
+                val prefix = if (transport.viaGasProxy) "Ошибка GAS-шлюза" else "Ошибка Gemini API"
+                return Result.failure(
+                    IOException("$prefix (HTTP $code): ${apiError.ifBlank { "повторите попытку позже" }}")
+                )
             }
+
+            val textPayload = extractCandidateText(transport.rawBody)
+                ?: return Result.failure(IOException("Модель вернула пустой ответ без контента"))
+
+            Result.success(textPayload)
         } catch (e: GroundingUnavailableException) {
             Result.failure(e)
         } catch (e: InvalidApiKeyException) {

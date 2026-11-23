@@ -50,7 +50,7 @@ class WebTopicSearcher(
     suspend fun searchWebByTopic(
         query: String,
         filters: WebSearchFilters,
-        apiKey: String,
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         activeCategories: List<CategoryEntity>
     ): Result<List<AgentActionDto>> = withContext(Dispatchers.IO) {
@@ -58,9 +58,9 @@ class WebTopicSearcher(
         if (cleanQuery.isEmpty()) {
             return@withContext Result.success(emptyList())
         }
-        if (apiKey.trim().isEmpty()) {
+        if (!connectionConfig.useGasProxy && connectionConfig.normalizedApiKey.isEmpty()) {
             return@withContext Result.failure(
-                InvalidApiKeyException("Укажите Gemini API Key в Настройках для поиска и перевода материалов")
+                InvalidApiKeyException("Укажите Gemini API Key или включите GAS-шлюз в Настройках для поиска и перевода материалов")
             )
         }
 
@@ -69,7 +69,7 @@ class WebTopicSearcher(
         // 0. For RU+EN mode, expand user query into both queryRu and queryEn via 1 lightweight Gemini call
         val bilingualPair: BilingualQueryPair? = if (!ruOnly) {
             groundingAgentService.expandBilingualQuery(
-                apiKey = apiKey,
+                connectionConfig = connectionConfig,
                 modelId = modelId,
                 rawQuery = cleanQuery
             )
@@ -251,7 +251,7 @@ class WebTopicSearcher(
 
         // 4. Send to Gemini with strict relevance enforcement & bilingual translation
         groundingAgentService.curateWebSearchCandidates(
-            apiKey = apiKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             query = cleanQuery,
             candidates = enriched,

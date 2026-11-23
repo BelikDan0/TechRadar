@@ -5,7 +5,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -14,12 +20,19 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 data class SavedMediaResult(
     val localPath: String,
     val localUriToken: String,
     val resolvedRemoteUrl: String,
     val bytesSize: Long
+)
+
+data class CoverDownloadRequest(
+    val key: String,
+    val sourceUrl: String,
+    val preferredImageUrl: String?
 )
 
 class MediaStorageManager(
@@ -32,7 +45,8 @@ class MediaStorageManager(
         private const val MIN_INLINE_HEIGHT_PX = 100
         private const val WEBP_QUALITY = 80
         private const val MAX_DOWNLOAD_BYTES = 8L * 1024L * 1024L
-        private const val OG_FETCH_TIMEOUT_MS = 5_000
+        private const val OG_FETCH_TIMEOUT_MS = 4_000
+        private const val PARALLEL_COVER_TIMEOUT_MS = 6_000L
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) TechRadarAI/1.0"
 
@@ -42,19 +56,59 @@ class MediaStorageManager(
         )
 
         private fun defaultImageClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
+            .followSslRedirects(true)
             .build()
+    }
+
+    /**
+     * Downloads article covers concurrently with bounded parallelism and strict per-image timeouts,
+     * silently skipping blocked or slow foreign hosts so syncing stays instantaneous without VPN.
+     */
+    suspend fun downloadCoversInParallel(
+        batchId: Long,
+        requests: List<CoverDownloadRequest>,
+        allowOgFallback: Boolean = true,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
+    ): Map<String, SavedMediaResult?> = withContext(Dispatchers.IO) {
+        if (requests.isEmpty()) return@withContext emptyMap()
+        val semaphore = Semaphore(5)
+        val completed = AtomicInteger(0)
+        val total = requests.size
+
+        coroutineScope {
+            requests.map { req ->
+                async {
+                    val media = semaphore.withPermit {
+                        withTimeoutOrNull(PARALLEL_COVER_TIMEOUT_MS) {
+                            runCatching {
+                                downloadAndSaveArticleCover(
+                                    batchId = batchId,
+                                    sourceUrl = req.sourceUrl,
+                                    preferredImageUrl = req.preferredImageUrl,
+                                    allowOgFallback = allowOgFallback
+                                )
+                            }.getOrNull()
+                        }
+                    }
+                    onProgress(completed.incrementAndGet(), total)
+                    req.key to media
+                }
+            }.awaitAll().toMap()
+        }
     }
 
     suspend fun downloadAndSaveArticleCover(
         batchId: Long,
         sourceUrl: String,
-        preferredImageUrl: String?
+        preferredImageUrl: String?,
+        allowOgFallback: Boolean = true
     ): SavedMediaResult? = withContext(Dispatchers.IO) {
         val candidateUrl = normalizeHttpUrl(preferredImageUrl)
-            ?: extractOgImageFromPage(sourceUrl)
+            ?: (if (allowOgFallback) extractOgImageFromPage(sourceUrl) else null)
             ?: return@withContext null
 
         val batchDir = File(context.filesDir, "media/batch_$batchId")

@@ -7,7 +7,8 @@ import androidx.room.PrimaryKey
 @Entity(
     tableName = "source_feeds",
     indices = [
-        Index(value = ["url"], unique = true)
+        Index(value = ["url"], unique = true),
+        Index(value = ["domainId"])
     ]
 )
 data class SourceFeedEntity(
@@ -16,5 +17,6 @@ data class SourceFeedEntity(
     val name: String,
     val url: String,
     val defaultCategoryId: String? = null,
-    val isEnabled: Boolean = true
+    val isEnabled: Boolean = true,
+    val domainId: String = "it"
 )

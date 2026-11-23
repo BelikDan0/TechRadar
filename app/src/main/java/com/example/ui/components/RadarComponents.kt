@@ -18,15 +18,25 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Architecture
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.CurrencyBitcoin
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Handshake
+import androidx.compose.material.icons.filled.HistoryEdu
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MenuBook
@@ -34,7 +44,11 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Newspaper
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TrendingUp
@@ -125,7 +139,27 @@ fun resolveCategoryIcon(iconName: String): ImageVector = when (iconName) {
     "MenuBook" -> Icons.Filled.MenuBook
     "AutoStories" -> Icons.Filled.AutoStories
     "WorkspacePremium" -> Icons.Filled.WorkspacePremium
+    "AccountBalance" -> Icons.Filled.AccountBalance
+    "AccountBalanceWallet" -> Icons.Filled.AccountBalanceWallet
+    "Balance" -> Icons.Filled.Balance
+    "BusinessCenter" -> Icons.Filled.BusinessCenter
+    "CurrencyBitcoin" -> Icons.Filled.CurrencyBitcoin
+    "Description" -> Icons.Filled.Description
+    "Gavel" -> Icons.Filled.Gavel
+    "Handshake" -> Icons.Filled.Handshake
+    "HistoryEdu" -> Icons.Filled.HistoryEdu
+    "Language" -> Icons.Filled.Language
+    "Policy" -> Icons.Filled.Policy
+    "Public" -> Icons.Filled.Public
+    "Savings" -> Icons.Filled.Savings
+    "ShowChart" -> Icons.Filled.ShowChart
     else -> Icons.Filled.Newspaper
+}
+
+fun parseHexColor(hex: String, fallback: Color): Color {
+    return runCatching {
+        Color(android.graphics.Color.parseColor(hex.trim()))
+    }.getOrDefault(fallback)
 }
 
 data class ContentTypeBadgeStyle(

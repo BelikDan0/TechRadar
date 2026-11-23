@@ -8,6 +8,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
@@ -37,14 +38,18 @@ class RssWebFetcher(
     companion object {
         private const val MAX_ITEMS_PER_FEED = 5
         private const val MAX_TOTAL_CANDIDATES = 16
-        private const val PAGE_ENRICH_TIMEOUT_MS = 5_000
+        private const val PAGE_ENRICH_TIMEOUT_MS = 4_000
+        private const val FEED_ASYNC_TIMEOUT_MS = 8_000L
+        private const val ENRICH_ASYNC_TIMEOUT_MS = 5_000L
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) TechRadarAI/1.0"
 
         private fun defaultFeedClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
+            .followSslRedirects(true)
             .build()
     }
 
@@ -57,12 +62,14 @@ class RssWebFetcher(
         if (feeds.isEmpty()) return@withContext emptyList()
         val effectiveLimit = maxCandidates.coerceIn(4, 28)
 
-        // 1. Download and parse all active RSS/Atom feeds concurrently
+        // 1. Download and parse all active RSS/Atom feeds concurrently with strict timeout so blocked sites never hang
         val perFeedResults: List<List<RawRssItem>> = coroutineScope {
             feeds.map { feed ->
                 async {
-                    runCatching { fetchSingleFeed(feed, existingUrls) }
-                        .getOrDefault(emptyList())
+                    withTimeoutOrNull(FEED_ASYNC_TIMEOUT_MS) {
+                        runCatching { fetchSingleFeed(feed, existingUrls) }
+                            .getOrDefault(emptyList())
+                    } ?: emptyList()
                 }
             }.awaitAll()
         }
@@ -99,8 +106,8 @@ class RssWebFetcher(
             interleaved
         }.take(effectiveLimit)
 
-        // 4. Enrich items missing og:image or with very short snippets (bounded concurrency)
-        val semaphore = Semaphore(4)
+        // 4. Enrich items missing og:image or with very short snippets (bounded concurrency + strict timeout)
+        val semaphore = Semaphore(5)
         coroutineScope {
             ordered.map { item ->
                 async {
@@ -109,7 +116,11 @@ class RssWebFetcher(
                     ) {
                         item
                     } else {
-                        semaphore.withPermit { enrichFromArticlePage(item) }
+                        semaphore.withPermit {
+                            withTimeoutOrNull(ENRICH_ASYNC_TIMEOUT_MS) {
+                                enrichFromArticlePage(item)
+                            } ?: item
+                        }
                     }
                 }
             }.awaitAll()

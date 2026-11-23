@@ -19,3 +19,6 @@ data object SettingsRoute
 
 @Serializable
 data class ArticleDetailRoute(val articleId: Long)
+
+@Serializable
+data class OnboardingTopicsRoute(val fromSettings: Boolean = false)

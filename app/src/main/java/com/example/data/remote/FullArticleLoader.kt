@@ -45,11 +45,11 @@ class FullArticleLoader(
         val article = articleDao.getArticleById(articleId)
             ?: return@withContext Result.failure(IOException("Статья не найдена в локальной базе"))
 
-        val settings = settingsRepository.settingsFlow.first()
-        val apiKey = settings.apiKey.trim()
-        if (apiKey.isEmpty()) {
+        val settings = settingsRepository.getSettingsWithDeviceId()
+        val connectionConfig = settings.toConnectionConfig()
+        if (!connectionConfig.useGasProxy && connectionConfig.normalizedApiKey.isEmpty()) {
             return@withContext Result.failure(
-                InvalidApiKeyException("Укажите Gemini API Key в Настройках для полной загрузки и перевода")
+                InvalidApiKeyException("Укажите Gemini API Key или включите GAS-шлюз в Настройках для полной загрузки и перевода")
             )
         }
 
@@ -59,7 +59,7 @@ class FullArticleLoader(
         ) {
             return@withContext summarizeVideoArticle(
                 article = article,
-                apiKey = apiKey,
+                connectionConfig = connectionConfig,
                 modelId = settings.selectedModelId,
                 onProgress = onProgress
             )
@@ -221,7 +221,7 @@ class FullArticleLoader(
 
         onProgress("ИИ переводит и структурирует полный текст…")
         val aiResult = groundingAgentService.translateAndStructureFullArticle(
-            apiKey = apiKey,
+            connectionConfig = connectionConfig,
             modelId = settings.selectedModelId,
             articleTitle = article.title,
             sourceUrl = sourceUrl,
@@ -271,7 +271,7 @@ class FullArticleLoader(
 
     private suspend fun summarizeVideoArticle(
         article: com.example.data.local.entity.ArticleEntity,
-        apiKey: String,
+        connectionConfig: GeminiConnectionConfig,
         modelId: String,
         onProgress: (String) -> Unit
     ): Result<FullArticleLoadResult> {
@@ -300,7 +300,7 @@ class FullArticleLoader(
         onProgress(subtitleNote)
 
         val aiResponse = groundingAgentService.summarizeYouTubeVideo(
-            apiKey = apiKey,
+            connectionConfig = connectionConfig,
             modelId = modelId,
             videoContent = videoContent
         ).getOrElse { err ->

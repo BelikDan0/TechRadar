@@ -25,7 +25,8 @@ import androidx.room.PrimaryKey
         Index(value = ["sourceUrl"], unique = true),
         Index(value = ["batchId"]),
         Index(value = ["categoryId"]),
-        Index(value = ["downloadedAt"])
+        Index(value = ["downloadedAt"]),
+        Index(value = ["domainId"])
     ]
 )
 data class ArticleEntity(
@@ -52,5 +53,6 @@ data class ArticleEntity(
     val videoDuration: String? = null,
     val channelName: String? = null,
     val importanceScore: Int = 5,
-    val notifiedAt: Long? = null
+    val notifiedAt: Long? = null,
+    val domainId: String = "it"
 )

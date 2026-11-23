@@ -8,17 +8,20 @@ import com.example.data.local.entity.ArticleEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.SourceFeedEntity
 import com.example.data.local.entity.SyncBatchEntity
+import com.example.data.local.entity.TopicDomainEntity
 import com.example.data.local.entity.TrackedTopicEntity
 import com.example.data.notifications.NotificationHelper
 import com.example.data.notifications.SmartRecommendationEngine
 import com.example.data.notifications.WorkScheduler
 import com.example.data.preferences.AppSettings
+import com.example.data.preferences.ConnectionMode
 import com.example.data.preferences.SettingsRepository
 import com.example.data.preferences.SyncMode
 import com.example.data.preferences.ThemeMode
 import com.example.data.presets.NichePresetManager
 import com.example.data.remote.AgentActionDto
 import com.example.data.remote.FullArticleLoader
+import com.example.data.remote.GasPingResult
 import com.example.data.remote.GeminiApiClient
 import com.example.data.remote.GeminiModelInfo
 import com.example.data.remote.GeminiPingResult
@@ -41,6 +44,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -49,13 +53,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
-
-enum class FeedSection(val label: String) {
-    ALL("Все"),
-    NEWS("Новости"),
-    LEARNING("Обучение"),
-    BUSINESS_BOOKS("Бизнес и книги")
-}
 
 enum class FeedStatusFilter(val label: String) {
     ALL("Все"),
@@ -76,7 +73,9 @@ data class FeedAdvancedFilters(
 }
 
 data class FeedUiState(
-    val selectedSection: FeedSection = FeedSection.ALL,
+    val selectedDomains: List<TopicDomainEntity> = emptyList(),
+    val allDomains: List<TopicDomainEntity> = emptyList(),
+    val selectedDomainId: String? = null, // null == «Все»
     val rootCategories: List<CategoryEntity> = emptyList(),
     val subcategories: List<CategoryEntity> = emptyList(),
     val categoryTitleMap: Map<String, String> = emptyMap(),
@@ -169,6 +168,11 @@ data class ModelDiagnosticsState(
     val pingResult: GeminiPingResult? = null
 )
 
+data class GasGatewayDiagnosticsState(
+    val isPinging: Boolean = false,
+    val pingResult: GasPingResult? = null
+)
+
 data class SettingsFeedback(
     val message: String,
     val isError: Boolean = false
@@ -176,8 +180,10 @@ data class SettingsFeedback(
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
+    val selectedDomains: List<TopicDomainEntity> = emptyList(),
     val availableModels: List<GeminiModelInfo> = AppSettings.defaultFallbackModels,
     val diagnostics: ModelDiagnosticsState = ModelDiagnosticsState(),
+    val gatewayDiagnostics: GasGatewayDiagnosticsState = GasGatewayDiagnosticsState(),
     val categories: List<CategoryEntity> = emptyList(),
     val sourceFeeds: List<SourceFeedEntity> = emptyList(),
     val trackedTopics: List<TrackedTopicEntity> = emptyList(),
@@ -198,7 +204,7 @@ class MainViewModel(
     private val nichePresetManager: NichePresetManager
 ) : ViewModel() {
 
-    private val selectedFeedSection = MutableStateFlow(FeedSection.ALL)
+    private val selectedDomainId = MutableStateFlow<String?>(null)
     private val selectedSubcategoryId = MutableStateFlow<String?>(null)
     private val feedFilters = MutableStateFlow(FeedAdvancedFilters())
     private val selectedFavoritesFilter = MutableStateFlow(FavoritesFilter.ALL)
@@ -208,7 +214,14 @@ class MainViewModel(
     private val webSearchState = MutableStateFlow(WebSearchState())
 
     private val diagnosticsState = MutableStateFlow(ModelDiagnosticsState())
+    private val gatewayDiagnosticsState = MutableStateFlow(GasGatewayDiagnosticsState())
     private val settingsFeedbackState = MutableStateFlow<SettingsFeedback?>(null)
+
+    init {
+        viewModelScope.launch {
+            settingsRepository.ensureDeviceId()
+        }
+    }
 
     private val storageCutoffDateUtcMillis = MutableStateFlow(defaultCutoffUtcDateMillis())
     private val storageKeepBookmarked = MutableStateFlow(true)
@@ -228,32 +241,61 @@ class MainViewModel(
             initialValue = AppSettings()
         )
 
+    val hasCompletedOnboarding: StateFlow<Boolean?> = settingsRepository.settingsFlow
+        .map { it.hasCompletedOnboarding }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = null
+        )
+
+    val allDomains: StateFlow<List<TopicDomainEntity>> = repository.allDomains
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
     private val feedSelectionFlow = combine(
-        selectedFeedSection,
+        selectedDomainId,
         selectedSubcategoryId,
         feedFilters
-    ) { section, subId, filters -> Triple(section, subId, filters) }
+    ) { domainId, subId, filters -> Triple(domainId, subId, filters) }
 
     val feedUiState: StateFlow<FeedUiState> = combine(
         repository.allArticles,
+        repository.allDomains,
         repository.allCategories,
         repository.allBatches,
         feedSelectionFlow
-    ) { articles, categories, batches, (section, subId, filters) ->
+    ) { articles, domains, categories, batches, (domainId, subId, filters) ->
+        val selectedDomains = domains.filter { it.isSelected }.ifEmpty { domains.take(1) }
+        val activeDomainIds = selectedDomains.map { it.id }.toSet()
+        val effectiveDomainId = domainId?.takeIf { it in activeDomainIds }
+
         val rootCategories = categories.filter { it.parentId == null }
+        val categoryMap = categories.associateBy { it.id }
         val categoryTitleMap = categories.associate { it.id to it.title }
-        val sectionCategoryIds = resolveCategoryIdsForSection(section, categories)
-        val sectionSubcategories = if (section == FeedSection.ALL) {
+
+        val domainSubcategories = if (effectiveDomainId == null) {
             emptyList()
         } else {
-            categories.filter { cat -> cat.parentId != null && cat.id in sectionCategoryIds }
+            categories.filter { cat -> cat.domainId == effectiveDomainId && cat.isEnabled }
         }
+        val effectiveSubId = subId?.takeIf { id -> domainSubcategories.any { it.id == id } }
 
         val filtered = articles.filter { article ->
-            val matchesSection = when {
-                subId != null -> article.categoryId == subId
-                section == FeedSection.ALL -> true
-                else -> article.categoryId in sectionCategoryIds
+            val matchesDomain = when {
+                filters.batchId != null -> true
+                effectiveDomainId != null -> article.domainId == effectiveDomainId
+                activeDomainIds.isNotEmpty() -> article.domainId in activeDomainIds
+                else -> true
+            }
+            val matchesSubcategory = if (effectiveSubId == null) {
+                true
+            } else {
+                article.categoryId == effectiveSubId ||
+                    categoryMap[article.categoryId]?.parentId == effectiveSubId
             }
             val matchesType = filters.contentType == null || article.contentType == filters.contentType
             val matchesBatch = filters.batchId == null || article.batchId == filters.batchId
@@ -263,15 +305,17 @@ class MainViewModel(
                 FeedStatusFilter.BOOKMARKED -> article.isBookmarked
                 FeedStatusFilter.FULL_LOADED -> article.isFullLoaded
             }
-            matchesSection && matchesType && matchesBatch && matchesStatus
+            matchesDomain && matchesSubcategory && matchesType && matchesBatch && matchesStatus
         }
 
         FeedUiState(
-            selectedSection = section,
+            selectedDomains = selectedDomains,
+            allDomains = domains,
+            selectedDomainId = effectiveDomainId,
             rootCategories = rootCategories,
-            subcategories = sectionSubcategories,
+            subcategories = domainSubcategories,
             categoryTitleMap = categoryTitleMap,
-            selectedSubcategoryId = subId,
+            selectedSubcategoryId = effectiveSubId,
             filters = filters,
             availableBatches = batches.filter { it.status == "SUCCESS" && it.articlesCount > 0 },
             articles = filtered,
@@ -412,17 +456,21 @@ class MainViewModel(
     )
 
     private val settingsEntitiesFlow = combine(
+        repository.selectedDomains,
         repository.allCategories,
         repository.allSourceFeeds,
         repository.allTrackedTopics
-    ) { categories, feeds, topics -> Triple(categories, feeds, topics) }
+    ) { selectedDomains, categories, feeds, topics ->
+        SettingsEntitiesSnapshot(selectedDomains, categories, feeds, topics)
+    }
 
     val settingsUiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settingsFlow,
         diagnosticsState,
+        gatewayDiagnosticsState,
         settingsEntitiesFlow,
         settingsFeedbackState
-    ) { settings, diagnostics, (categories, feeds, topics), feedback ->
+    ) { settings, diagnostics, gatewayDiagnostics, entities, feedback ->
         val models = buildList {
             addAll(settings.cachedModels)
             if (none { it.id == settings.selectedModelId }) {
@@ -437,11 +485,13 @@ class MainViewModel(
         }
         SettingsUiState(
             settings = settings,
+            selectedDomains = entities.selectedDomains,
             availableModels = models,
             diagnostics = diagnostics,
-            categories = categories,
-            sourceFeeds = feeds,
-            trackedTopics = topics,
+            gatewayDiagnostics = gatewayDiagnostics,
+            categories = entities.categories,
+            sourceFeeds = entities.feeds,
+            trackedTopics = entities.topics,
             feedback = feedback
         )
     }.stateIn(
@@ -450,37 +500,38 @@ class MainViewModel(
         initialValue = SettingsUiState()
     )
 
-    private fun resolveCategoryIdsForSection(
-        section: FeedSection,
-        categories: List<CategoryEntity>
-    ): Set<String> = when (section) {
-        FeedSection.ALL -> categories.map { it.id }.toSet()
-        FeedSection.NEWS -> buildSet {
-            add("ai_news")
-            add("tech_news")
-            categories.filter {
-                (it.parentId == "ai_news" && it.id != "ai_howto") ||
-                    (it.parentId == "tech_news" && it.id != "tech_business")
-            }.forEach { add(it.id) }
-        }
-        FeedSection.LEARNING -> buildSet {
-            add("dev_articles")
-            add("ai_howto")
-            categories.filter { it.parentId == "dev_articles" }.forEach { add(it.id) }
-        }
-        FeedSection.BUSINESS_BOOKS -> buildSet {
-            add("books_longreads")
-            add("tech_business")
-            categories.filter { it.parentId == "books_longreads" }.forEach { add(it.id) }
-        }
-    }
-
     fun observeArticle(articleId: Long): Flow<ArticleEntity?> =
         repository.observeArticle(articleId)
 
-    fun selectFeedSection(section: FeedSection) {
-        selectedFeedSection.value = section
+    fun selectFeedDomain(domainId: String?) {
+        selectedDomainId.value = domainId
         selectedSubcategoryId.value = null
+    }
+
+    fun saveSelectedDomainsAndCompleteOnboarding(
+        selectedIds: Set<String>,
+        triggerInitialSync: Boolean
+    ) {
+        if (selectedIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.saveSelectedDomains(selectedIds)
+            settingsRepository.setHasCompletedOnboarding(true)
+            if (selectedDomainId.value != null && selectedDomainId.value !in selectedIds) {
+                selectedDomainId.value = null
+                selectedSubcategoryId.value = null
+            }
+            if (!triggerInitialSync) {
+                settingsFeedbackState.value = SettingsFeedback("Темы ленты обновлены (${selectedIds.size})")
+            } else {
+                val settings = settingsRepository.settingsFlow.first()
+                if (settings.isSharedServerFeedReady) {
+                    syncRepository.runSync(
+                        maxArticlesCount = 24,
+                        selectedDomainIds = selectedIds
+                    )
+                }
+            }
+        }
     }
 
     fun selectSubcategory(subcategoryId: String?) {
@@ -609,12 +660,12 @@ class MainViewModel(
                 guideErrorMessage = null
             )
             settingsRepository.addSearchHistoryQuery(query)
-            val settings = settingsRepository.settingsFlow.first()
+            val settings = settingsRepository.getSettingsWithDeviceId()
             val categories = repository.allCategories.first()
             webTopicSearcher.searchWebByTopic(
                 query = query,
                 filters = activeFilters,
-                apiKey = settings.apiKey,
+                connectionConfig = settings.toConnectionConfig(),
                 modelId = settings.selectedModelId,
                 activeCategories = categories
             ).onSuccess { actions ->
@@ -744,7 +795,7 @@ class MainViewModel(
     }
 
     fun openBatchInFeed(batchId: Long) {
-        selectedFeedSection.value = FeedSection.ALL
+        selectedDomainId.value = null
         selectedSubcategoryId.value = null
         feedFilters.value = FeedAdvancedFilters(batchId = batchId)
     }
@@ -832,6 +883,52 @@ class MainViewModel(
         return "Удалено статей: $deletedCount · освобождено $sizeStr"
     }
 
+    fun setConnectionMode(mode: ConnectionMode) {
+        viewModelScope.launch {
+            settingsRepository.setConnectionMode(mode)
+            diagnosticsState.value = diagnosticsState.value.copy(
+                pingResult = null,
+                modelsError = null
+            )
+        }
+    }
+
+    fun saveGasConfig(webAppUrl: String, appSecret: String) {
+        viewModelScope.launch {
+            settingsRepository.saveGasConfig(webAppUrl, appSecret)
+            gatewayDiagnosticsState.value = gatewayDiagnosticsState.value.copy(pingResult = null)
+            diagnosticsState.value = diagnosticsState.value.copy(
+                pingResult = null,
+                modelsError = null
+            )
+            settingsFeedbackState.value = SettingsFeedback("Настройки GAS-шлюза сохранены")
+        }
+    }
+
+    fun pingGasGateway(candidateUrl: String, candidateSecret: String) {
+        viewModelScope.launch {
+            val cleanUrl = candidateUrl.trim()
+            val cleanSecret = candidateSecret.trim()
+            val current = settingsRepository.getSettingsWithDeviceId()
+            if (cleanUrl != current.gasWebAppUrl.trim() || cleanSecret != current.gasAppSecret.trim()) {
+                settingsRepository.saveGasConfig(cleanUrl, cleanSecret)
+            }
+            gatewayDiagnosticsState.value = GasGatewayDiagnosticsState(
+                isPinging = true,
+                pingResult = null
+            )
+            val result = geminiApiClient.pingGateway(
+                gasWebAppUrl = cleanUrl,
+                gasAppSecret = cleanSecret,
+                deviceId = current.deviceId
+            )
+            gatewayDiagnosticsState.value = GasGatewayDiagnosticsState(
+                isPinging = false,
+                pingResult = result
+            )
+        }
+    }
+
     fun saveApiKey(apiKey: String) {
         viewModelScope.launch {
             settingsRepository.saveApiKey(apiKey)
@@ -851,8 +948,9 @@ class MainViewModel(
 
     fun refreshModels(candidateApiKey: String) {
         viewModelScope.launch {
-            val effectiveKey = candidateApiKey.trim().ifEmpty { appSettings.value.apiKey }
-            if (candidateApiKey.trim().isNotEmpty() && candidateApiKey.trim() != appSettings.value.apiKey) {
+            val current = settingsRepository.getSettingsWithDeviceId()
+            val effectiveKey = candidateApiKey.trim().ifEmpty { current.apiKey }
+            if (candidateApiKey.trim().isNotEmpty() && candidateApiKey.trim() != current.apiKey) {
                 settingsRepository.saveApiKey(candidateApiKey.trim())
             }
             diagnosticsState.value = diagnosticsState.value.copy(
@@ -860,7 +958,8 @@ class MainViewModel(
                 modelsError = null,
                 modelsStatusMessage = null
             )
-            geminiApiClient.listModels(effectiveKey)
+            val config = current.toConnectionConfig(overrideApiKey = effectiveKey)
+            geminiApiClient.listModels(config)
                 .onSuccess { models ->
                     settingsRepository.saveCachedModels(models)
                     diagnosticsState.value = diagnosticsState.value.copy(
@@ -881,16 +980,18 @@ class MainViewModel(
 
     fun pingSelectedModel(candidateApiKey: String) {
         viewModelScope.launch {
-            val effectiveKey = candidateApiKey.trim().ifEmpty { appSettings.value.apiKey }
-            if (candidateApiKey.trim().isNotEmpty() && candidateApiKey.trim() != appSettings.value.apiKey) {
+            val current = settingsRepository.getSettingsWithDeviceId()
+            val effectiveKey = candidateApiKey.trim().ifEmpty { current.apiKey }
+            if (candidateApiKey.trim().isNotEmpty() && candidateApiKey.trim() != current.apiKey) {
                 settingsRepository.saveApiKey(candidateApiKey.trim())
             }
-            val modelId = appSettings.value.selectedModelId
+            val modelId = current.selectedModelId
             diagnosticsState.value = diagnosticsState.value.copy(
                 isPinging = true,
                 pingResult = null
             )
-            val result = geminiApiClient.pingModel(effectiveKey, modelId)
+            val config = current.toConnectionConfig(overrideApiKey = effectiveKey)
+            val result = geminiApiClient.pingModel(config, modelId)
             diagnosticsState.value = diagnosticsState.value.copy(
                 isPinging = false,
                 pingResult = result
@@ -916,16 +1017,48 @@ class MainViewModel(
         }
     }
 
+    fun setUseSharedServerFeed(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setUseSharedServerFeed(enabled)
+            settingsFeedbackState.value = SettingsFeedback(
+                if (enabled) {
+                    "Включена мгновенная загрузка общей ленты с сервера (без VPN)"
+                } else {
+                    "Серверная общая лента отключена — используется режим ИИ / RSS"
+                }
+            )
+        }
+    }
+
+    fun saveSharedFeedsBaseUrl(url: String) {
+        viewModelScope.launch {
+            settingsRepository.saveSharedFeedsBaseUrl(url)
+            settingsFeedbackState.value = SettingsFeedback("URL общей ленты сохранён")
+        }
+    }
+
     fun startSync(
-        selectedRootCategoryIds: Set<String>,
+        selectedDomainIds: Set<String>,
         customTopicQuery: String?,
-        maxArticlesCount: Int = 5
+        maxArticlesCount: Int = 10
     ) {
         viewModelScope.launch {
             syncRepository.runSync(
-                selectedRootCategoryIds = selectedRootCategoryIds,
                 customTopicQuery = customTopicQuery,
-                maxArticlesCount = maxArticlesCount
+                maxArticlesCount = maxArticlesCount,
+                selectedDomainIds = selectedDomainIds
+            )
+        }
+    }
+
+    fun startSharedFeedSync(
+        selectedDomainIds: Set<String>,
+        maxArticlesCount: Int = 20
+    ) {
+        viewModelScope.launch {
+            syncRepository.syncSharedFeedOnly(
+                maxArticlesCount = maxArticlesCount,
+                selectedDomainIds = selectedDomainIds
             )
         }
     }
@@ -1180,4 +1313,11 @@ private data class SearchAuxSnapshot(
     val allArticles: List<ArticleEntity>,
     val searchHistory: List<String>,
     val trackedTopics: List<TrackedTopicEntity>
+)
+
+private data class SettingsEntitiesSnapshot(
+    val selectedDomains: List<TopicDomainEntity>,
+    val categories: List<CategoryEntity>,
+    val feeds: List<SourceFeedEntity>,
+    val topics: List<TrackedTopicEntity>
 )

@@ -1,6 +1,8 @@
 package com.example.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -50,12 +52,14 @@ import com.example.R
 import com.example.ui.navigation.ArticleDetailRoute
 import com.example.ui.navigation.FavoritesRoute
 import com.example.ui.navigation.FeedRoute
+import com.example.ui.navigation.OnboardingTopicsRoute
 import com.example.ui.navigation.SearchRoute
 import com.example.ui.navigation.SettingsRoute
 import com.example.ui.navigation.StorageRoute
 import com.example.ui.screens.ArticleDetailScreen
 import com.example.ui.screens.FavoritesScreen
 import com.example.ui.screens.FeedScreen
+import com.example.ui.screens.OnboardingTopicsScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StorageScreen
@@ -117,6 +121,33 @@ fun TechRadarApp(
     onConsumedPendingArticleId: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val hasCompletedOnboarding by viewModel.hasCompletedOnboarding.collectAsStateWithLifecycle()
+    val allDomains by viewModel.allDomains.collectAsStateWithLifecycle()
+
+    if (hasCompletedOnboarding == null) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+        )
+        return
+    }
+
+    if (hasCompletedOnboarding == false) {
+        OnboardingTopicsScreen(
+            domains = allDomains,
+            fromSettings = false,
+            onSaveAndContinue = { selectedIds ->
+                viewModel.saveSelectedDomainsAndCompleteOnboarding(
+                    selectedIds = selectedIds,
+                    triggerInitialSync = true
+                )
+            },
+            modifier = modifier
+        )
+        return
+    }
+
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
@@ -257,10 +288,13 @@ fun TechRadarApp(
                         FeedScreen(
                             uiState = feedState,
                             syncProgress = syncProgress,
-                            hasApiKey = settingsState.settings.apiKey.isNotBlank(),
+                            isSyncReady = settingsState.settings.isSyncReady,
+                            hasAiKeyOrGateway = settingsState.settings.isAiReady,
+                            isSharedServerFeedReady = settingsState.settings.isSharedServerFeedReady,
+                            isGasGatewayActive = settingsState.settings.isGasGatewayActive,
                             selectedModelId = settingsState.settings.selectedModelId,
                             syncModeLabel = settingsState.settings.syncMode.label,
-                            onSelectSection = viewModel::selectFeedSection,
+                            onSelectDomain = viewModel::selectFeedDomain,
                             onSelectSubcategory = viewModel::selectSubcategory,
                             onUpdateFilters = viewModel::updateFeedFilters,
                             onResetFilters = viewModel::resetFeedFilters,
@@ -272,6 +306,7 @@ fun TechRadarApp(
                                 viewModel.deleteSingleArticle(article.id)
                             },
                             onStartSync = viewModel::startSync,
+                            onSyncSharedFeed = viewModel::startSharedFeedSync,
                             onDismissSyncBanner = viewModel::dismissSyncBanner,
                             onNavigateToSettings = { navigateToTopLevel(SettingsRoute) }
                         )
@@ -280,7 +315,7 @@ fun TechRadarApp(
                     composable<SearchRoute> {
                         SearchScreen(
                             uiState = searchState,
-                            hasApiKey = settingsState.settings.apiKey.isNotBlank(),
+                            hasApiKey = settingsState.settings.isAiReady,
                             onQueryChange = viewModel::updateSearchQuery,
                             onSelectContentType = viewModel::selectSearchContentType,
                             onArticleClick = { articleId ->
@@ -345,6 +380,14 @@ fun TechRadarApp(
                     composable<SettingsRoute> {
                         SettingsScreen(
                             uiState = settingsState,
+                            onOpenTopicsPicker = {
+                                navController.navigate(OnboardingTopicsRoute(fromSettings = true))
+                            },
+                            onToggleUseSharedServerFeed = viewModel::setUseSharedServerFeed,
+                            onSaveSharedFeedsBaseUrl = viewModel::saveSharedFeedsBaseUrl,
+                            onSelectConnectionMode = viewModel::setConnectionMode,
+                            onSaveGasConfig = viewModel::saveGasConfig,
+                            onPingGateway = viewModel::pingGasGateway,
                             onSaveApiKey = viewModel::saveApiKey,
                             onSelectModel = viewModel::selectModel,
                             onRefreshModels = viewModel::refreshModels,
@@ -370,6 +413,22 @@ fun TechRadarApp(
                             onPresetExportResult = viewModel::notifyPresetExportResult,
                             onImportPresetJson = viewModel::importPresetJson,
                             onDismissFeedback = viewModel::clearSettingsFeedback
+                        )
+                    }
+
+                    composable<OnboardingTopicsRoute> { entry ->
+                        val route = entry.toRoute<OnboardingTopicsRoute>()
+                        OnboardingTopicsScreen(
+                            domains = allDomains,
+                            fromSettings = route.fromSettings,
+                            onSaveAndContinue = { selectedIds ->
+                                viewModel.saveSelectedDomainsAndCompleteOnboarding(
+                                    selectedIds = selectedIds,
+                                    triggerInitialSync = false
+                                )
+                                navController.popBackStack()
+                            },
+                            onBack = { navController.popBackStack() }
                         )
                     }
 

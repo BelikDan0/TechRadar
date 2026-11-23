@@ -81,6 +81,7 @@ import com.example.R
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.SourceFeedEntity
 import com.example.data.local.entity.TrackedTopicEntity
+import com.example.data.preferences.ConnectionMode
 import com.example.data.preferences.SyncMode
 import com.example.data.preferences.ThemeMode
 import com.example.data.remote.GeminiPingResult
@@ -92,6 +93,12 @@ import com.example.ui.viewmodel.SettingsUiState
 @Composable
 fun SettingsScreen(
     uiState: SettingsUiState,
+    onOpenTopicsPicker: () -> Unit,
+    onToggleUseSharedServerFeed: (Boolean) -> Unit,
+    onSaveSharedFeedsBaseUrl: (String) -> Unit,
+    onSelectConnectionMode: (ConnectionMode) -> Unit,
+    onSaveGasConfig: (webAppUrl: String, appSecret: String) -> Unit,
+    onPingGateway: (webAppUrl: String, appSecret: String) -> Unit,
     onSaveApiKey: (String) -> Unit,
     onSelectModel: (String) -> Unit,
     onRefreshModels: (String) -> Unit,
@@ -156,7 +163,7 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = "Gemini API · Модели · Источники",
+                        text = "GAS-шлюз · Gemini API · Источники",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -185,6 +192,34 @@ fun SettingsScreen(
                             onDismiss = onDismissFeedback
                         )
                     }
+                }
+
+                // 0. My Topics & Interests (Global Domains)
+                item(key = "my_topics_section") {
+                    MyTopicsSummaryCard(
+                        selectedDomains = uiState.selectedDomains,
+                        onOpenTopicsPicker = onOpenTopicsPicker
+                    )
+                }
+
+                // 0.1 Instant Shared Server Feed (Netlify / GitHub Pages, no VPN, 0 tokens)
+                item(key = "shared_server_feed_section") {
+                    SharedServerFeedCard(
+                        settings = uiState.settings,
+                        onToggleUseSharedServerFeed = onToggleUseSharedServerFeed,
+                        onSaveSharedFeedsBaseUrl = onSaveSharedFeedsBaseUrl
+                    )
+                }
+
+                // 0.2 Connection Gateway (No VPN / GAS Proxy)
+                item(key = "connection_gateway_section") {
+                    ConnectionGatewayCard(
+                        settings = uiState.settings,
+                        gatewayDiagnostics = uiState.gatewayDiagnostics,
+                        onSelectConnectionMode = onSelectConnectionMode,
+                        onSaveGasConfig = onSaveGasConfig,
+                        onPingGateway = onPingGateway
+                    )
                 }
 
                 // 1. Gemini API Key Card
@@ -393,7 +428,11 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                     Text(
-                                        text = "Прямой REST-запрос к Gemini API v1beta",
+                                        text = if (uiState.settings.isGasGatewayActive) {
+                                            "Через GAS-шлюз (без VPN)"
+                                        } else {
+                                            "Прямой REST-запрос к Gemini API v1beta"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

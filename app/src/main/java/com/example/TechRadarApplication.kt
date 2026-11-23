@@ -12,6 +12,7 @@ import com.example.data.remote.FullArticleLoader
 import com.example.data.remote.GeminiApiClient
 import com.example.data.remote.GroundingAgentService
 import com.example.data.remote.RssWebFetcher
+import com.example.data.remote.StaticFeedsClient
 import com.example.data.remote.WebTopicSearcher
 import com.example.data.remote.YouTubeSearcher
 import com.example.data.repository.SyncRepository
@@ -21,8 +22,11 @@ class AppContainer(val application: Application) {
     val database: AppDatabase = AppDatabase.getInstance(application)
     val settingsRepository: SettingsRepository = SettingsRepository(application)
     val geminiApiClient: GeminiApiClient = GeminiApiClient()
+    val staticFeedsClient: StaticFeedsClient = StaticFeedsClient()
     val mediaStorageManager: MediaStorageManager = MediaStorageManager(application)
-    val groundingAgentService: GroundingAgentService = GroundingAgentService()
+    val groundingAgentService: GroundingAgentService = GroundingAgentService(
+        geminiApiClient = geminiApiClient
+    )
     val rssWebFetcher: RssWebFetcher = RssWebFetcher()
     val youTubeSearcher: YouTubeSearcher = YouTubeSearcher()
     val smartRecommendationEngine: SmartRecommendationEngine = SmartRecommendationEngine(database.articleDao())
@@ -51,6 +55,7 @@ class AppContainer(val application: Application) {
     val techRadarRepository: TechRadarRepository = TechRadarRepository(
         database = database,
         articleDao = database.articleDao(),
+        topicDomainDao = database.topicDomainDao(),
         categoryDao = database.categoryDao(),
         syncBatchDao = database.syncBatchDao(),
         sourceFeedDao = database.sourceFeedDao(),
@@ -60,11 +65,14 @@ class AppContainer(val application: Application) {
 
     val syncRepository: SyncRepository = SyncRepository(
         articleDao = database.articleDao(),
+        topicDomainDao = database.topicDomainDao(),
         categoryDao = database.categoryDao(),
         syncBatchDao = database.syncBatchDao(),
         sourceFeedDao = database.sourceFeedDao(),
         trackedTopicDao = database.trackedTopicDao(),
         settingsRepository = settingsRepository,
+        geminiApiClient = geminiApiClient,
+        staticFeedsClient = staticFeedsClient,
         groundingAgentService = groundingAgentService,
         rssWebFetcher = rssWebFetcher,
         youTubeSearcher = youTubeSearcher,

@@ -4,13 +4,95 @@ import com.example.data.local.entity.ArticleEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.SourceFeedEntity
 import com.example.data.local.entity.SyncBatchEntity
+import com.example.data.local.entity.TopicDomainEntity
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 object DatabaseSeedData {
     private val json = Json { encodeDefaults = true }
 
+    const val DOMAIN_IT = "it"
+    const val DOMAIN_ECONOMY = "economy"
+    const val DOMAIN_FINANCE_CRYPTO = "finance_crypto"
+    const val DOMAIN_LAW = "law"
+    const val DOMAIN_POLITICS = "politics"
+    const val DOMAIN_HISTORY = "history"
+
+    val defaultDomains: List<TopicDomainEntity> = listOf(
+        TopicDomainEntity(
+            id = DOMAIN_IT,
+            title = "IT и ИИ",
+            description = "Нейросети, разработка, архитектура, железо и технотренды",
+            iconName = "AutoAwesome",
+            accentColorHex = "#4F9DFF",
+            aiSystemPromptAddon = "Фокус на ИИ, разработке ПО, архитектуре, инструментах и практических инженерных выводах.",
+            isSelected = true,
+            sortOrder = 10
+        ),
+        TopicDomainEntity(
+            id = DOMAIN_ECONOMY,
+            title = "Экономика",
+            description = "Макроэкономика, рынки, бизнес, инфляция и промышленность",
+            iconName = "TrendingUp",
+            accentColorHex = "#34D399",
+            aiSystemPromptAddon = "Фокус на макроэкономике, рынках, ключевых ставках, бизнесе и измеримых показателях.",
+            isSelected = false,
+            sortOrder = 20
+        ),
+        TopicDomainEntity(
+            id = DOMAIN_FINANCE_CRYPTO,
+            title = "Финансы и крипто",
+            description = "Инвестиции, акции, криптовалюты, Web3 и личные финансы",
+            iconName = "AccountBalanceWallet",
+            accentColorHex = "#F59E0B",
+            aiSystemPromptAddon = "Фокус на фондовом рынке, криптовалютах, банковских продуктах и рисках для инвестора (без инвестрекомендаций).",
+            isSelected = false,
+            sortOrder = 30
+        ),
+        TopicDomainEntity(
+            id = DOMAIN_LAW,
+            title = "Право и законы",
+            description = "Новые законы, судебная практика, налоги и IT-регулирование",
+            iconName = "Gavel",
+            accentColorHex = "#A78BFA",
+            aiSystemPromptAddon = "Фокус на точных нормах права, изменениях законодательства, судебной практике и практических последствиях.",
+            isSelected = false,
+            sortOrder = 40
+        ),
+        TopicDomainEntity(
+            id = DOMAIN_POLITICS,
+            title = "Политика",
+            description = "Геополитика, международные отношения, дипломатия и решения",
+            iconName = "Public",
+            accentColorHex = "#F87171",
+            aiSystemPromptAddon = "Нейтральный аналитический разбор фактов, официальных заявлений и международных последствий без предвзятости.",
+            isSelected = false,
+            sortOrder = 50
+        ),
+        TopicDomainEntity(
+            id = DOMAIN_HISTORY,
+            title = "История",
+            description = "Исторические эпохи, события, личности, наука и культура",
+            iconName = "HistoryEdu",
+            accentColorHex = "#EAB308",
+            aiSystemPromptAddon = "Опора на исторические источники, хронологию, причинно-следственные связи и культурный контекст.",
+            isSelected = false,
+            sortOrder = 60
+        )
+    )
+
+    fun defaultCategoryIdForDomain(domainId: String): String = when (domainId) {
+        DOMAIN_IT -> "tech_news"
+        DOMAIN_ECONOMY -> "eco_macro"
+        DOMAIN_FINANCE_CRYPTO -> "fin_stocks"
+        DOMAIN_LAW -> "law_new"
+        DOMAIN_POLITICS -> "pol_world"
+        DOMAIN_HISTORY -> "hist_modern"
+        else -> "tech_news"
+    }
+
     val defaultCategories: List<CategoryEntity> = listOf(
+        // === IT И ИИ ===
         // 1. Новости ИИ
         CategoryEntity(
             id = "ai_news",
@@ -19,7 +101,8 @@ object DatabaseSeedData {
             iconName = "AutoAwesome",
             searchPromptHint = "Свежие новости искусственного интеллекта, LLM, мультимодальные модели и ИИ-инструменты",
             isEnabled = true,
-            sortOrder = 10
+            sortOrder = 10,
+            domainId = DOMAIN_IT
         ),
         CategoryEntity(
             id = "ai_models",
@@ -28,7 +111,8 @@ object DatabaseSeedData {
             iconName = "Memory",
             searchPromptHint = "Релизы новых языковых и мультимодальных моделей, бенчмарки, открытые веса",
             isEnabled = true,
-            sortOrder = 11
+            sortOrder = 11,
+            domainId = DOMAIN_IT
         ),
         CategoryEntity(
             id = "ai_agents",
@@ -37,7 +121,8 @@ object DatabaseSeedData {
             iconName = "SmartToy",
             searchPromptHint = "Автономные ИИ-агенты, MCP, инструменты для разработчиков, IDE-ассистенты",
             isEnabled = true,
-            sortOrder = 12
+            sortOrder = 12,
+            domainId = DOMAIN_IT
         ),
         CategoryEntity(
             id = "ai_howto",
@@ -46,7 +131,8 @@ object DatabaseSeedData {
             iconName = "Lightbulb",
             searchPromptHint = "Практические гайды, промпт-инжиниринг, кейсы внедрения ИИ в рабочие процессы",
             isEnabled = true,
-            sortOrder = 13
+            sortOrder = 13,
+            domainId = DOMAIN_IT
         ),
 
         // 2. Технологии и тренды
@@ -57,7 +143,8 @@ object DatabaseSeedData {
             iconName = "Radar",
             searchPromptHint = "Технологические тренды, новое железо, облака, IT-бизнес и стартапы",
             isEnabled = true,
-            sortOrder = 20
+            sortOrder = 20,
+            domainId = DOMAIN_IT
         ),
         CategoryEntity(
             id = "tech_emerging",
@@ -66,7 +153,8 @@ object DatabaseSeedData {
             iconName = "Devices",
             searchPromptHint = "Чипы, NPU, робототехника, мобильное железо, протоколы и прорывные технологии",
             isEnabled = true,
-            sortOrder = 21
+            sortOrder = 21,
+            domainId = DOMAIN_IT
         ),
         CategoryEntity(
             id = "tech_business",
@@ -75,7 +163,8 @@ object DatabaseSeedData {
             iconName = "TrendingUp",
             searchPromptHint = "Инвестиции в IT, продуктовые стратегии, кейсы стартапов и технологический рынок",
             isEnabled = true,
-            sortOrder = 22
+            sortOrder = 22,
+            domainId = DOMAIN_IT
         ),
 
         // 3. Статьи и разработка
@@ -86,7 +175,8 @@ object DatabaseSeedData {
             iconName = "Code",
             searchPromptHint = "Глубокие статьи по разработке ПО, языкам программирования, архитектуре и разборам багов",
             isEnabled = true,
-            sortOrder = 30
+            sortOrder = 30,
+            domainId = DOMAIN_IT
         ),
         CategoryEntity(
             id = "dev_languages",
@@ -95,7 +185,8 @@ object DatabaseSeedData {
             iconName = "Terminal",
             searchPromptHint = "Kotlin, Rust, Go, TypeScript, Python, компиляторы и новые возможности языков",
             isEnabled = true,
-            sortOrder = 31
+            sortOrder = 31,
+            domainId = DOMAIN_IT
         ),
         CategoryEntity(
             id = "dev_frameworks",
@@ -104,7 +195,8 @@ object DatabaseSeedData {
             iconName = "Extension",
             searchPromptHint = "Jetpack Compose, Android SDK, KMP, веб-фреймворки, базы данных и библиотеки",
             isEnabled = true,
-            sortOrder = 32
+            sortOrder = 32,
+            domainId = DOMAIN_IT
         ),
         CategoryEntity(
             id = "dev_bugs",
@@ -113,7 +205,8 @@ object DatabaseSeedData {
             iconName = "BugReport",
             searchPromptHint = "Постмортемы, разборы сложных багов в продакшне, утечки памяти и отказы систем",
             isEnabled = true,
-            sortOrder = 33
+            sortOrder = 33,
+            domainId = DOMAIN_IT
         ),
         CategoryEntity(
             id = "dev_arch",
@@ -122,7 +215,8 @@ object DatabaseSeedData {
             iconName = "Architecture",
             searchPromptHint = "Системный дизайн, Clean Architecture, offline-first, тестирование и производительность",
             isEnabled = true,
-            sortOrder = 34
+            sortOrder = 34,
+            domainId = DOMAIN_IT
         ),
 
         // 4. Книги и лонгриды
@@ -133,7 +227,8 @@ object DatabaseSeedData {
             iconName = "MenuBook",
             searchPromptHint = "Обзоры и конспекты новых технических книг, бизнес-литературы и глубоких лонгридов",
             isEnabled = true,
-            sortOrder = 40
+            sortOrder = 40,
+            domainId = DOMAIN_IT
         ),
         CategoryEntity(
             id = "books_tech",
@@ -142,7 +237,8 @@ object DatabaseSeedData {
             iconName = "AutoStories",
             searchPromptHint = "Новые книги по архитектуре ПО, алгоритмам, ML/AI и системному дизайну",
             isEnabled = true,
-            sortOrder = 41
+            sortOrder = 41,
+            domainId = DOMAIN_IT
         ),
         CategoryEntity(
             id = "books_business",
@@ -151,7 +247,218 @@ object DatabaseSeedData {
             iconName = "WorkspacePremium",
             searchPromptHint = "Книги по продуктовому менеджменту, лидерству, стратегии и росту стартапов",
             isEnabled = true,
-            sortOrder = 42
+            sortOrder = 42,
+            domainId = DOMAIN_IT
+        ),
+
+        // === ЭКОНОМИКА ===
+        CategoryEntity(
+            id = "eco_macro",
+            parentId = null,
+            title = "Макроэкономика и ставки",
+            iconName = "TrendingUp",
+            searchPromptHint = "ВВП, инфляция, ключевая ставка, денежно-кредитная политика, бюджет и прогнозы",
+            isEnabled = true,
+            sortOrder = 110,
+            domainId = DOMAIN_ECONOMY
+        ),
+        CategoryEntity(
+            id = "eco_business",
+            parentId = null,
+            title = "Бизнес и индустрия",
+            iconName = "BusinessCenter",
+            searchPromptHint = "Корпоративные отчёты, промышленность, логистика, ретейл и бизнес-стратегии",
+            isEnabled = true,
+            sortOrder = 111,
+            domainId = DOMAIN_ECONOMY
+        ),
+        CategoryEntity(
+            id = "eco_ru",
+            parentId = null,
+            title = "Экономика РФ и рынки",
+            iconName = "AccountBalance",
+            searchPromptHint = "Российская экономика, ЦБ РФ, курс рубля, экспорт, импорт и внутренний рынок",
+            isEnabled = true,
+            sortOrder = 112,
+            domainId = DOMAIN_ECONOMY
+        ),
+        CategoryEntity(
+            id = "eco_world",
+            parentId = null,
+            title = "Мировая экономика",
+            iconName = "Public",
+            searchPromptHint = "Мировая торговля, ФРС, ЕЦБ, сырьевые рынки, энергетика и глобальные цепочки поставок",
+            isEnabled = true,
+            sortOrder = 113,
+            domainId = DOMAIN_ECONOMY
+        ),
+
+        // === ФИНАНСЫ И КРИПТО ===
+        CategoryEntity(
+            id = "fin_stocks",
+            parentId = null,
+            title = "Акции и облигации",
+            iconName = "ShowChart",
+            searchPromptHint = "Фондовый рынок, дивиденды, облигации, IPO, отчётности компаний и индексы",
+            isEnabled = true,
+            sortOrder = 210,
+            domainId = DOMAIN_FINANCE_CRYPTO
+        ),
+        CategoryEntity(
+            id = "fin_crypto",
+            parentId = null,
+            title = "Крипто и Web3",
+            iconName = "CurrencyBitcoin",
+            searchPromptHint = "Биткоин, Эфириум, DeFi, блокчейн-протоколы, крипторегулирование и Web3",
+            isEnabled = true,
+            sortOrder = 211,
+            domainId = DOMAIN_FINANCE_CRYPTO
+        ),
+        CategoryEntity(
+            id = "fin_personal",
+            parentId = null,
+            title = "Личные финансы",
+            iconName = "Savings",
+            searchPromptHint = "Накопления, финансовая грамотность, бюджет, налоги физлиц и защита капитала",
+            isEnabled = true,
+            sortOrder = 212,
+            domainId = DOMAIN_FINANCE_CRYPTO
+        ),
+        CategoryEntity(
+            id = "fin_banks",
+            parentId = null,
+            title = "Банки и вклады",
+            iconName = "AccountBalanceWallet",
+            searchPromptHint = "Ставки по вкладам, кредиты, ипотека, банковский сектор и финтех-сервисы",
+            isEnabled = true,
+            sortOrder = 213,
+            domainId = DOMAIN_FINANCE_CRYPTO
+        ),
+
+        // === ПРАВО И ЗАКОНЫ ===
+        CategoryEntity(
+            id = "law_new",
+            parentId = null,
+            title = "Новые законы",
+            iconName = "Gavel",
+            searchPromptHint = "Новые федеральные законы, поправки, законопроекты и вступающие в силу нормы",
+            isEnabled = true,
+            sortOrder = 310,
+            domainId = DOMAIN_LAW
+        ),
+        CategoryEntity(
+            id = "law_practice",
+            parentId = null,
+            title = "Судебная практика",
+            iconName = "Balance",
+            searchPromptHint = "Решения Верховного и Конституционного судов, прецеденты и юридические разборы",
+            isEnabled = true,
+            sortOrder = 311,
+            domainId = DOMAIN_LAW
+        ),
+        CategoryEntity(
+            id = "law_it",
+            parentId = null,
+            title = "IT-право и данные",
+            iconName = "Policy",
+            searchPromptHint = "Персональные данные, авторское право, регулирование ИИ, интернета и цифровых платформ",
+            isEnabled = true,
+            sortOrder = 312,
+            domainId = DOMAIN_LAW
+        ),
+        CategoryEntity(
+            id = "law_business",
+            parentId = null,
+            title = "Право для бизнеса и налоги",
+            iconName = "Description",
+            searchPromptHint = "Налоговое законодательство, договоры, корпоративное право, ИП и ООО",
+            isEnabled = true,
+            sortOrder = 313,
+            domainId = DOMAIN_LAW
+        ),
+
+        // === ПОЛИТИКА ===
+        CategoryEntity(
+            id = "pol_ru",
+            parentId = null,
+            title = "Внутренняя политика",
+            iconName = "AccountBalance",
+            searchPromptHint = "Государственное управление, реформы, решения правительства и региональная повестка",
+            isEnabled = true,
+            sortOrder = 410,
+            domainId = DOMAIN_POLITICS
+        ),
+        CategoryEntity(
+            id = "pol_world",
+            parentId = null,
+            title = "Мировая политика",
+            iconName = "Public",
+            searchPromptHint = "Выборы, политические события в США, Европе, Азии и международная повестка",
+            isEnabled = true,
+            sortOrder = 411,
+            domainId = DOMAIN_POLITICS
+        ),
+        CategoryEntity(
+            id = "pol_geo",
+            parentId = null,
+            title = "Геополитика и альянсы",
+            iconName = "Language",
+            searchPromptHint = "Международная безопасность, экономические союзы, БРИКС, ШОС, санкции и стратегии",
+            isEnabled = true,
+            sortOrder = 412,
+            domainId = DOMAIN_POLITICS
+        ),
+        CategoryEntity(
+            id = "pol_diplomacy",
+            parentId = null,
+            title = "Дипломатия и переговоры",
+            iconName = "Handshake",
+            searchPromptHint = "Саммиты, международные договоры, переговоры и официальные визиты",
+            isEnabled = true,
+            sortOrder = 413,
+            domainId = DOMAIN_POLITICS
+        ),
+
+        // === ИСТОРИЯ ===
+        CategoryEntity(
+            id = "hist_ancient",
+            parentId = null,
+            title = "Древний мир и античность",
+            iconName = "HistoryEdu",
+            searchPromptHint = "Археология, древние цивилизации, античность, Средневековье и открытия учёных",
+            isEnabled = true,
+            sortOrder = 510,
+            domainId = DOMAIN_HISTORY
+        ),
+        CategoryEntity(
+            id = "hist_ru",
+            parentId = null,
+            title = "История России",
+            iconName = "AccountBalance",
+            searchPromptHint = "Ключевые эпохи, реформы, документы и исторические исследования по истории России",
+            isEnabled = true,
+            sortOrder = 511,
+            domainId = DOMAIN_HISTORY
+        ),
+        CategoryEntity(
+            id = "hist_modern",
+            parentId = null,
+            title = "Новейшая история и XX век",
+            iconName = "MenuBook",
+            searchPromptHint = "События XIX–XX веков, история науки и технологий, рассекреченные архивы",
+            isEnabled = true,
+            sortOrder = 512,
+            domainId = DOMAIN_HISTORY
+        ),
+        CategoryEntity(
+            id = "hist_people",
+            parentId = null,
+            title = "Личности и культура",
+            iconName = "AutoStories",
+            searchPromptHint = "Биографии исторических деятелей, история искусства, архитектуры и идей",
+            isEnabled = true,
+            sortOrder = 513,
+            domainId = DOMAIN_HISTORY
         )
     )
 

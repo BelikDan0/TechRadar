@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -73,16 +74,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.entity.ArticleEntity
-import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.SyncBatchEntity
+import com.example.data.local.entity.TopicDomainEntity
 import com.example.data.repository.SyncProgressState
 import com.example.data.repository.SyncStep
 import com.example.ui.components.ArticleCard
 import com.example.ui.components.RadarEmblem
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.parseHexColor
 import com.example.ui.components.resolveCategoryIcon
 import com.example.ui.viewmodel.FeedAdvancedFilters
-import com.example.ui.viewmodel.FeedSection
 import com.example.ui.viewmodel.FeedStatusFilter
 import com.example.ui.viewmodel.FeedUiState
 import kotlin.math.roundToInt
@@ -104,17 +105,21 @@ private val syncLimitPresets = listOf(1, 2, 5, 10, 15)
 fun FeedScreen(
     uiState: FeedUiState,
     syncProgress: SyncProgressState,
-    hasApiKey: Boolean,
+    isSyncReady: Boolean,
+    hasAiKeyOrGateway: Boolean,
+    isSharedServerFeedReady: Boolean,
+    isGasGatewayActive: Boolean,
     selectedModelId: String,
     syncModeLabel: String,
-    onSelectSection: (FeedSection) -> Unit,
+    onSelectDomain: (String?) -> Unit,
     onSelectSubcategory: (String?) -> Unit,
     onUpdateFilters: (FeedAdvancedFilters) -> Unit,
     onResetFilters: () -> Unit,
     onArticleClick: (Long) -> Unit,
     onBookmarkClick: (ArticleEntity) -> Unit,
     onDeleteArticle: (ArticleEntity) -> Unit,
-    onStartSync: (selectedRootIds: Set<String>, customQuery: String?, maxArticlesCount: Int) -> Unit,
+    onStartSync: (selectedDomainIds: Set<String>, customQuery: String?, maxArticlesCount: Int) -> Unit,
+    onSyncSharedFeed: (selectedDomainIds: Set<String>, maxArticlesCount: Int) -> Unit,
     onDismissSyncBanner: () -> Unit,
     onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -224,18 +229,38 @@ fun FeedScreen(
                                 contentPadding = PaddingValues(start = 16.dp, end = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                items(FeedSection.entries, key = { it.name }) { section ->
-                                    val selected = uiState.selectedSection == section
+                                item(key = "domain_all") {
+                                    FilterChip(
+                                        selected = uiState.selectedDomainId == null,
+                                        onClick = { onSelectDomain(null) },
+                                        label = { Text(text = "Все", maxLines = 1) },
+                                        modifier = Modifier.testTag("feed_domain_all")
+                                    )
+                                }
+                                items(uiState.selectedDomains, key = { it.id }) { domain ->
+                                    val selected = uiState.selectedDomainId == domain.id
+                                    val accent = parseHexColor(
+                                        domain.accentColorHex,
+                                        MaterialTheme.colorScheme.primary
+                                    )
                                     FilterChip(
                                         selected = selected,
-                                        onClick = { onSelectSection(section) },
+                                        onClick = { onSelectDomain(domain.id) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = resolveCategoryIcon(domain.iconName),
+                                                contentDescription = null,
+                                                tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
                                         label = {
                                             Text(
-                                                text = section.label,
+                                                text = domain.title,
                                                 maxLines = 1
                                             )
                                         },
-                                        modifier = Modifier.testTag("feed_section_${section.name.lowercase()}")
+                                        modifier = Modifier.testTag("feed_domain_${domain.id}")
                                     )
                                 }
                             }
@@ -309,7 +334,7 @@ fun FeedScreen(
                 if (uiState.articles.isEmpty()) {
                     item(key = "empty_feed") {
                         val hasActiveAnyFilter = uiState.filters.activeCount > 0 ||
-                            uiState.selectedSection != FeedSection.ALL ||
+                            uiState.selectedDomainId != null ||
                             uiState.selectedSubcategoryId != null
 
                         Surface(
@@ -345,7 +370,7 @@ fun FeedScreen(
                                 if (hasActiveAnyFilter) {
                                     OutlinedButton(
                                         onClick = {
-                                            onSelectSection(FeedSection.ALL)
+                                            onSelectDomain(null)
                                             onResetFilters()
                                         },
                                         modifier = Modifier.testTag("feed_empty_reset_filters")
@@ -424,8 +449,12 @@ fun FeedScreen(
 
     if (showSyncSheet) {
         SyncLaunchBottomSheet(
-            rootCategories = uiState.rootCategories,
-            hasApiKey = hasApiKey,
+            availableDomains = uiState.allDomains,
+            defaultSelectedDomainIds = uiState.selectedDomains.map { it.id }.toSet(),
+            isSyncReady = isSyncReady,
+            hasAiKeyOrGateway = hasAiKeyOrGateway,
+            isSharedServerFeedReady = isSharedServerFeedReady,
+            isGasGatewayActive = isGasGatewayActive,
             selectedModelId = selectedModelId,
             syncModeLabel = syncModeLabel,
             onDismiss = { showSyncSheet = false },
@@ -433,9 +462,13 @@ fun FeedScreen(
                 showSyncSheet = false
                 onNavigateToSettings()
             },
-            onLaunch = { chosenCategories, topicQuery, maxArticles ->
+            onLaunch = { chosenDomains, topicQuery, maxArticles ->
                 showSyncSheet = false
-                onStartSync(chosenCategories, topicQuery, maxArticles)
+                onStartSync(chosenDomains, topicQuery, maxArticles)
+            },
+            onLaunchSharedFeed = { chosenDomains, maxArticles ->
+                showSyncSheet = false
+                onSyncSharedFeed(chosenDomains, maxArticles)
             }
         )
     }
@@ -804,23 +837,33 @@ private fun StepBreadcrumbsRow(currentStep: SyncStep) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SyncLaunchBottomSheet(
-    rootCategories: List<CategoryEntity>,
-    hasApiKey: Boolean,
+    availableDomains: List<TopicDomainEntity>,
+    defaultSelectedDomainIds: Set<String>,
+    isSyncReady: Boolean,
+    hasAiKeyOrGateway: Boolean,
+    isSharedServerFeedReady: Boolean,
+    isGasGatewayActive: Boolean,
     selectedModelId: String,
     syncModeLabel: String,
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit,
-    onLaunch: (Set<String>, String?, Int) -> Unit
+    onLaunch: (Set<String>, String?, Int) -> Unit,
+    onLaunchSharedFeed: (Set<String>, Int) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedCategoryIds by remember(rootCategories) {
+    var selectedDomainIds by remember(availableDomains, defaultSelectedDomainIds) {
         mutableStateOf(
-            rootCategories.filter { it.isEnabled }.map { it.id }.toSet()
-                .ifEmpty { rootCategories.map { it.id }.toSet() }
+            defaultSelectedDomainIds.ifEmpty {
+                availableDomains.firstOrNull()?.let { setOf(it.id) } ?: emptySet()
+            }
         )
     }
     var customTopic by rememberSaveable { mutableStateOf("") }
-    var maxArticles by rememberSaveable { mutableIntStateOf(5) }
+    var maxArticles by rememberSaveable { mutableIntStateOf(if (isSharedServerFeedReady) 15 else 5) }
+
+    val willUseInstantServerFeed = isSharedServerFeedReady && customTopic.trim().isEmpty()
+    val canLaunch = selectedDomainIds.isNotEmpty() &&
+        (willUseInstantServerFeed || hasAiKeyOrGateway)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -849,7 +892,7 @@ private fun SyncLaunchBottomSheet(
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        text = syncModeLabel,
+                        text = if (willUseInstantServerFeed) "Сервер · 0 токенов" else syncModeLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -858,12 +901,16 @@ private fun SyncLaunchBottomSheet(
             }
 
             Text(
-                text = "Модель: $selectedModelId",
+                text = when {
+                    willUseInstantServerFeed -> "Мгновенная общая лента с сервера (без VPN · 0 токенов Gemini)"
+                    isGasGatewayActive -> "Модель: $selectedModelId · GAS-шлюз (без VPN)"
+                    else -> "Модель: $selectedModelId · Прямой API"
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            if (!hasApiKey) {
+            if (!isSyncReady || (customTopic.isNotBlank() && !hasAiKeyOrGateway)) {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.errorContainer
@@ -883,12 +930,12 @@ private fun SyncLaunchBottomSheet(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Сначала добавьте Gemini API Key",
+                                text = "Требуется источник или ключ ИИ",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
                             Text(
-                                text = "Укажите личный ключ на экране «Настройки», чтобы запустить сбор и перевод статей.",
+                                text = "Включите общую ленту сервера, GAS-шлюз или добавьте Gemini API Key в Настройках.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
@@ -954,22 +1001,26 @@ private fun SyncLaunchBottomSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Категории для сбора",
+                    text = "Темы для обновления",
                     style = MaterialTheme.typography.titleSmall
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    rootCategories.forEach { category ->
-                        val selected = category.id in selectedCategoryIds
+                    availableDomains.forEach { domain ->
+                        val selected = domain.id in selectedDomainIds
+                        val accent = parseHexColor(
+                            domain.accentColorHex,
+                            MaterialTheme.colorScheme.primary
+                        )
                         FilterChip(
                             selected = selected,
                             onClick = {
-                                selectedCategoryIds = if (selected) {
-                                    selectedCategoryIds - category.id
+                                selectedDomainIds = if (selected) {
+                                    selectedDomainIds - domain.id
                                 } else {
-                                    selectedCategoryIds + category.id
+                                    selectedDomainIds + domain.id
                                 }
                             },
                             leadingIcon = {
@@ -977,14 +1028,15 @@ private fun SyncLaunchBottomSheet(
                                     imageVector = if (selected) {
                                         Icons.Filled.Done
                                     } else {
-                                        resolveCategoryIcon(category.iconName)
+                                        resolveCategoryIcon(domain.iconName)
                                     },
                                     contentDescription = null,
+                                    tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
                             },
-                            label = { Text(category.title, maxLines = 1) },
-                            modifier = Modifier.testTag("sync_cat_${category.id}")
+                            label = { Text(domain.title, maxLines = 1) },
+                            modifier = Modifier.testTag("sync_domain_${domain.id}")
                         )
                     }
                 }
@@ -996,34 +1048,64 @@ private fun SyncLaunchBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("sync_custom_topic_input"),
-                label = { Text("Ручной фокус (необязательно)") },
-                placeholder = { Text("Например: Kotlin Compose, MCP или новые агенты") },
+                label = { Text("Ручной фокус через ИИ (необязательно)") },
+                placeholder = { Text("Оставьте пустым для мгновенной общей ленты") },
                 singleLine = true,
                 shape = MaterialTheme.shapes.medium
             )
 
+            if (isSharedServerFeedReady && customTopic.isNotBlank()) {
+                FilledTonalButton(
+                    onClick = {
+                        onLaunchSharedFeed(selectedDomainIds, maxArticles.coerceAtLeast(10))
+                    },
+                    enabled = selectedDomainIds.isNotEmpty(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("sync_shared_feed_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Загрузить общую ленту (0 токенов)",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             Button(
                 onClick = {
                     onLaunch(
-                        selectedCategoryIds,
+                        selectedDomainIds,
                         customTopic.trim().ifEmpty { null },
                         maxArticles
                     )
                 },
-                enabled = hasApiKey && selectedCategoryIds.isNotEmpty(),
+                enabled = canLaunch,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .testTag("sync_launch_button")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.PlayArrow,
+                    imageVector = if (willUseInstantServerFeed) Icons.Filled.CloudDownload else Icons.Filled.PlayArrow,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Запустить (до $maxArticles)",
+                    text = if (willUseInstantServerFeed) {
+                        "Загрузить быстро (до $maxArticles)"
+                    } else {
+                        "Запустить ИИ-сбор (до $maxArticles)"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1
                 )
