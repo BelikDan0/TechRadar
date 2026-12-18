@@ -15,4 +15,24 @@
 .cxx
 local.properties
 .env
+.env.*
+!.env.example
 debug.keystore
+
+# Keystores and signing certificates
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+
+# Google / Firebase configs and local secrets
+google-services.json
+secrets/
+
+# Build artifacts
+*.apk
+*.aab
+app/release/
+output-metadata.json
